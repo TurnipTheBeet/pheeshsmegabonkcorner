@@ -21,6 +21,9 @@
   .mode input { accent-color: #95dbb4; }
   .total { margin: .8rem 0 0; padding-top: .65rem; border-top: 1px solid #405249; font-variant-numeric: tabular-nums; }
   .total output { display: block; overflow-wrap: anywhere; }
+  .averages { display: grid; gap: .35rem; margin: .8rem 0 0; padding-top: .65rem; border-top: 1px solid #405249; }
+  .averages label { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: .25rem; }
+  .averages output { font-variant-numeric: tabular-nums; font-size: 1.15rem; overflow-wrap: anywhere; }
   input { max-width: 100%; }
   input[type="number"], select { padding: .5rem; width: 100%; border: 1px solid #405249; background: #202c26; color: inherit; border-radius: .25rem; font: inherit; }
   .series { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr)); gap: 1rem; margin: 1.25rem 0; }
@@ -94,7 +97,11 @@
         <input id="chest-time" type="range" min="0" max="420" step="1" value="420">
       </label>
       <p class="readout"><output id="chest-chance" for="stat elite chest-time" aria-live="polite">0.1%</output> per kill · <span id="chest-peak">0.1%</span> at full ramp</p>
-      <p class="total">For a <span id="chest-target"></span> chest chance<output id="chest-total" for="stat elite target kps" aria-live="polite"></output></p>
+      <div class="averages">
+        <label>Expected chests per minute <output id="chest-rate" for="stat elite kps"></output></label>
+        <label>Average time between chests <output id="chest-mean" for="stat elite kps"></output></label>
+      </div>
+      <p class="total">Time to reach a <span id="chest-target"></span> chest chance<output id="chest-total" for="stat elite target kps" aria-live="polite"></output></p>
     </fieldset>
     <fieldset class="powerup">
       <legend>Power-up</legend>
@@ -107,7 +114,11 @@
         <input id="powerup-time" type="range" min="0" max="120" step="1" value="120">
       </label>
       <p class="readout"><output id="powerup-chance" for="stat swarm limit powerup-time" aria-live="polite">2%</output> per kill · <span id="powerup-peak">2%</span> at full ramp</p>
-      <p class="total">For a <span id="powerup-target"></span> power-up chance<output id="powerup-total" for="stat swarm limit target kps" aria-live="polite"></output></p>
+      <div class="averages">
+        <label>Expected power-ups per minute <output id="powerup-rate" for="stat swarm limit kps"></output></label>
+        <label>Average time between power-ups <output id="powerup-mean" for="stat swarm limit kps"></output></label>
+      </div>
+      <p class="total">Time to reach a <span id="powerup-target"></span> power-up chance<output id="powerup-total" for="stat swarm limit target kps" aria-live="polite"></output></p>
       <small id="blocked" role="status" hidden></small>
     </fieldset>
   </div>
@@ -126,6 +137,10 @@
   </div>
   <details>
     <summary>How the two rolls work</summary>
+    <h3>Average wait and drops per minute</h3>
+    <p>The average includes both early drops and long waits. We add up the chances of still waiting before each kill, then divide by kills per second. Dividing 60 by that average wait in seconds gives the long-run drops per minute.</p>
+    <p>For example, at 219× and 181 elite kills per second, chests average <strong>2.88 seconds apart</strong> or <strong>20.81 per minute</strong>. The 99% target means about 99 out of 100 waits end within 6.98 seconds. Changing the target leaves the averages unchanged.</p>
+    <p>These estimates assume steady kills and a fresh timer after every drop. Power-ups must stay below the map limit to sustain the displayed rate.</p>
     <h3>Reading the curve both ways</h3>
     <p>These examples use the defaults of 1× Powerup Drop Chance and 200 normal kills per second, starting when the chest timer resets.</p>
     <p><strong>CDF (cumulative distribution function)</strong> answers “What’s the chance I’ve had a chest by now?” At 1 minute, you’ve made 12,000 kills. The chance of at least one random chest is <strong>57.567%</strong>. The viewer multiplies the chances of missing every roll, then subtracts that result from 100%.</p>
@@ -194,6 +209,19 @@ function killsToTarget(amount, multiplier, duration, pace, target) {
   // Every remaining kill has the same odds once the timer is full.
   const remaining = Math.max(1, Math.ceil((threshold - logMiss) / Math.log1p(-peak)));
   return { count: rampEnd - 1 + remaining, chance: -100 * Math.expm1(logMiss + remaining * Math.log1p(-peak)) };
+}
+
+function meanWait(amount, multiplier, duration, pace) {
+  if (!amount || !multiplier || !pace) return Infinity;
+  const peak = dropOdds(amount, multiplier, duration, duration) / 100;
+  const rampEnd = Math.ceil(duration * pace);
+  let expectedKills = 0, stillWaiting = 1;
+  for (let n = 1; n < rampEnd && stillWaiting > 1e-16; n++) {
+    expectedKills += stillWaiting;
+    stillWaiting *= 1 - dropOdds(amount, multiplier, n / pace, duration) / 100;
+  }
+  // Once the ramp ends, the remaining wait is geometric, including the next kill.
+  return (expectedKills + stillWaiting / peak) / pace;
 }
 
 function waitTime(seconds) {
@@ -275,6 +303,9 @@ function draw() {
     const { key, duration, rate } = line;
     const seconds = get(key + '-time').valueAsNumber;
     const total = get(key + '-total');
+    const rateOutput = get(key + '-rate');
+    const meanOutput = get(key + '-mean');
+    rateOutput.value = meanOutput.value = '—';
     get(key + '-target').textContent = target + '%';
     total.value = validPace ? '—' : 'Enter 0 to 10,000 kills per second';
     get(key + '-clock').textContent = clock(seconds);
@@ -295,7 +326,14 @@ function draw() {
     const signature = [amount, multiplier, pace].join('/');
     if (line.signature !== signature) {
       line.odds = cumulativeOdds(amount, multiplier, duration, pace);
+      line.mean = meanWait(amount, multiplier, duration, pace);
       line.signature = signature;
+    }
+    const perMinute = 60 / line.mean;
+    rateOutput.value = perMinute > 0 && perMinute < .01 ? '<0.01'
+      : perMinute.toLocaleString('en', { maximumFractionDigits: 2 });
+    if (Number.isFinite(line.mean * 1000)) {
+      meanOutput.value = line.mean < .01 ? waitTime(line.mean) : waitTime(Math.round(line.mean * 100) / 100);
     }
     if (line.targetKey !== signature + '/' + target) {
       line.result = killsToTarget(amount, multiplier, duration, pace, target);
