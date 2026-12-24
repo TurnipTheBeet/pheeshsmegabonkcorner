@@ -46,6 +46,14 @@
   .curve { stroke: var(--series-color); stroke-width: 3; fill: none; }
   .mark { fill: var(--series-color); stroke: #202c26; stroke-width: 1.5; }
   .powerup .curve { stroke-dasharray: 7 4; }
+  .plot { position: relative; }
+  #chart { touch-action: pan-y; cursor: crosshair; }
+  #guide { pointer-events: none; }
+  #guide path { stroke: #eff3ec; stroke-opacity: .7; stroke-dasharray: 3 3; fill: none; }
+  #probe { position: absolute; top: 18%; pointer-events: none; padding: .5rem .7rem;
+    border-radius: .4rem; border: 1px solid #536b60; background: #101714f5;
+    font: 600 clamp(.73rem, 1.6vw, .9rem)/1.6 system-ui; font-variant-numeric: tabular-nums; }
+  #probe div { display: flex; justify-content: space-between; gap: .65rem; color: var(--series-color, inherit); }
   details { margin-top: 1.25rem; }
   summary { cursor: pointer; }
 </style>
@@ -100,7 +108,15 @@
     <label><input type="radio" name="mode" id="cumulative" checked> Cumulative chance</label>
     <label><input type="radio" name="mode" id="single"> Chance per kill</label>
   </fieldset>
-  <svg id="chart" viewBox="0 0 560 258" role="img"></svg>
+  <div class="plot">
+    <svg id="chart" viewBox="0 0 560 258" role="img"></svg>
+    <div id="probe" hidden>
+      <div>Time <span id="probe-time"></span></div>
+      <div>Cursor <span id="probe-y"></span></div>
+      <div class="chest">Chest <span id="probe-chest"></span></div>
+      <div class="powerup">Power-up <span id="probe-powerup"></span></div>
+    </div>
+  </div>
   <details>
     <summary>How the two rolls work</summary>
     <p><strong>Cumulative chance</strong> starts when each timer resets. At 2 kills per second, the first roll is at 0.5 seconds and the second at 1 second. We multiply the chances of missing each roll, then subtract that result from 100% to get the chance of at least one drop by the selected time.</p>
@@ -123,6 +139,14 @@ const swarm = get('swarm');
 const limit = get('limit');
 const elite = get('elite');
 const chart = get('chart');
+const probe = get('probe');
+const clock = seconds => Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
+function hideProbe() {
+  probe.hidden = true;
+  get('guide')?.setAttribute('visibility', 'hidden');
+}
+chart.addEventListener('pointerleave', e => { if (e.pointerType !== 'touch') hideProbe(); });
+chart.addEventListener('pointercancel', hideProbe);
 const series = [
   { key: 'chest', duration: 420, rate: () => 0.05 * (elite.checked ? 2 : 1) },
   { key: 'powerup', duration: 120, rate: () => swarm.checked || limit.checked ? 0 : 1 }
@@ -170,7 +194,7 @@ function draw() {
     const seconds = get(key + '-time').valueAsNumber;
     const total = get(key + '-total');
     total.value = validPace ? '—' : 'Enter 0 to 10,000 kills per second';
-    get(key + '-clock').textContent = Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
+    get(key + '-clock').textContent = clock(seconds);
     const amount = rate();
     if (!validMultiplier || !Number.isFinite(amount) || amount < 0 || amount > 100) {
       get(key + '-chance').value = '—';
@@ -192,10 +216,14 @@ function draw() {
     }
     const count = killsBy(seconds, pace);
     const chance = line.points.findLast(([t]) => t <= seconds)[1];
-    const guaranteed = count > 0 && dropOdds(amount, multiplier, count / pace, duration) >= 100;
-    const label = !guaranteed && chance > 99.999 ? '>99.999%' : percent(chance);
+    const label = cumulativeLabel(line, count, chance);
     total.value = label + ' · ' + count.toLocaleString('en') + (count === 1 ? ' kill' : ' kills');
     if (cumulative) plotted.push({ key, seconds, current: chance, peak: line.points.at(-1)[1], points: line.points });
+  }
+
+  function cumulativeLabel(line, count, chance) {
+    const guaranteed = count > 0 && dropOdds(line.rate(), multiplier, count / pace, line.duration) >= 100;
+    return !guaranteed && chance > 99.999 ? '>99.999%' : percent(chance);
   }
 
   const highestPeak = Math.max(0.01, ...plotted.map(line => line.peak));
@@ -212,7 +240,35 @@ function draw() {
   plotted.map(({ key, seconds, current, points }) =>
     `<g class="${key}"><path class="curve" d="M ${points.map(([t,p]) => x(t).toFixed(3) + ' ' + y(p).toFixed(3)).join(' L ')}"/>
     <circle class="mark" cx="${x(seconds)}" cy="${y(current)}" r="5"/></g>`
-  ).join('');
+  ).join('') + `<g id="guide" visibility="hidden">
+    <path id="crosshair"/><circle id="cursor-dot" r="2.5" fill="#eff3ec"/>
+    <circle id="chest-dot" class="chest mark" r="4"/>
+    <circle id="powerup-dot" class="powerup mark" r="4"/>
+  </g>`;
+  probe.hidden = true;
+  chart.onpointerdown = chart.onpointermove = event => {
+    const point = new DOMPoint(event.clientX, event.clientY).matrixTransform(chart.getScreenCTM().inverse());
+    if (!plotted.length || point.x < 64 || point.x > 533 || point.y < 40 || point.y > 204) return hideProbe();
+    const seconds = Math.max(0, Math.min(600, Math.round((point.x - 65) * 600 / 467)));
+    const px = x(seconds), py = point.y >= 202.99 ? 203 : point.y <= 41.01 ? 41 : point.y;
+    get('crosshair').setAttribute('d', `M65 ${py}H532 M${px} 41V203`);
+    get('cursor-dot').setAttribute('cx', px);
+    get('cursor-dot').setAttribute('cy', py);
+    get('probe-time').textContent = clock(seconds);
+    get('probe-y').textContent = percent((203 - py) * top / 162);
+    for (const line of series) {
+      const value = cumulative ? line.points.findLast(([t]) => t <= seconds)[1]
+        : dropOdds(line.rate(), multiplier, seconds, line.duration);
+      get('probe-' + line.key).textContent = cumulative
+        ? cumulativeLabel(line, killsBy(seconds, pace), value) : percent(value);
+      get(line.key + '-dot').setAttribute('cx', px);
+      get(line.key + '-dot').setAttribute('cy', y(value));
+    }
+    get('guide').setAttribute('visibility', 'visible');
+    probe.style.left = px > 298 ? '2%' : 'auto';
+    probe.style.right = px > 298 ? 'auto' : '2%';
+    probe.hidden = false;
+  };
 }
 
 for (const input of document.querySelectorAll('main input')) input.addEventListener('input', draw);
