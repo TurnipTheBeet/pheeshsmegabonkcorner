@@ -50,7 +50,17 @@
   .mark { fill: var(--series-color); stroke: #202c26; stroke-width: 1.5; }
   .powerup .curve { stroke-dasharray: 7 4; }
   .plot { position: relative; }
-  #chart { touch-action: pan-y; cursor: crosshair; }
+  #chart, #rates { touch-action: pan-y; cursor: crosshair; }
+  .returns { margin-top: 1.75rem; border-top: 1px solid #405249; }
+  .returns h2 { font-size: 1.3rem; margin: 1rem 0 .25rem; }
+  .returns .inputs { margin-bottom: 1rem; }
+  .returns table { width: 100%; font-variant-numeric: tabular-nums; border-collapse: collapse; }
+  .returns th, .returns td { text-align: right; padding: .45rem 0; border-bottom: 1px solid #405249; }
+  .returns th:first-child { text-align: left; color: var(--series-color, inherit); }
+  .returns thead { font-size: .87rem; color: #cad6ce; }
+  .returns tbody th::before { content: ""; display: inline-block; vertical-align: middle; width: 1rem; margin-right: .4rem; border-top: 3px solid; }
+  .returns .powerup th::before { border-top-style: dashed; }
+  #rates:focus-visible { outline: 2px solid #95dbb4; }
   #guide { pointer-events: none; }
   #guide path { stroke: #eff3ec; stroke-opacity: .7; stroke-dasharray: 3 3; fill: none; }
   #probe { position: absolute; top: 18%; pointer-events: none; padding: .5rem .7rem;
@@ -135,6 +145,36 @@
       <div class="powerup">Power-up <span id="probe-powerup"></span></div>
     </div>
   </div>
+  <section class="returns" aria-labelledby="returns-title">
+    <h2 id="returns-title">Expected drops per minute vs. PDC</h2>
+    <p id="rate-context"></p>
+    <div class="inputs">
+      <label>Show
+        <select id="rate-series">
+          <option value="both">Both drops</option>
+          <option value="chest">Chests only</option>
+          <option value="powerup">Power-ups only</option>
+        </select>
+      </label>
+      <label>Maximum PDC
+        <select id="rate-end">
+          <option value="0">Auto</option>
+          <option value="10">10×</option><option value="50">50×</option>
+          <option value="100">100×</option><option value="250">250×</option>
+          <option value="500">500×</option><option value="1000">1,000×</option>
+        </select>
+      </label>
+    </div>
+    <svg id="rates" viewBox="0 0 560 258" tabindex="0" role="img" aria-labelledby="returns-title" aria-describedby="rate-context rate-help"></svg>
+    <table aria-label="Expected drops per minute and gain from one more PDC">
+      <thead><tr><th id="rate-at">PDC</th><th>Drops/min</th><th>Gain for +1×</th></tr></thead>
+      <tbody>
+        <tr class="chest" id="row-chest"><th scope="row">Chests</th><td id="rate-chest"></td><td id="gain-chest"></td></tr>
+        <tr class="powerup" id="row-powerup"><th scope="row">Power-ups</th><td id="rate-powerup"></td><td id="gain-powerup"></td></tr>
+      </tbody>
+    </table>
+    <small id="rate-help">Hover, tap or use the arrow keys to compare PDC values. The last column shows how many extra drops per minute another 1× PDC would give you.</small>
+  </section>
   <details>
     <summary>How the two rolls work</summary>
     <h3>Average wait and drops per minute</h3>
@@ -285,6 +325,86 @@ function curvePoints(line, end, pace) {
   return points;
 }
 
+const rates = get('rates');
+const rateNumber = new Intl.NumberFormat('en', {maximumFractionDigits: 2});
+const gainNumber = new Intl.NumberFormat('en', {maximumFractionDigits: 4});
+function axisCeiling(value) {
+  if (!(value > 0)) return 1;
+  const scale = 10 ** Math.floor(Math.log10(value));
+  return ([1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10].find(step => step * scale >= value) ?? 10) * scale;
+}
+
+function drawRates(pace, current) {
+  const filter = get('rate-series').value;
+  const visible = series.filter(line => filter === 'both' || filter === line.key);
+  const end = Number(get('rate-end').value) || axisCeiling(Math.max(10, current * 1.25));
+  const signature = [filter, end, pace, current, elite.checked, swarm.checked, limit.checked].join('/');
+  if (rates.dataset.signature === signature) return;
+  rates.dataset.signature = signature;
+  for (const line of series) get('row-' + line.key).hidden = !visible.includes(line);
+  const context = get('rate-context');
+  if (!Number.isFinite(pace) || !Number.isFinite(current) || !Number.isFinite(end)) {
+    context.textContent = 'Enter a valid PDC and kill rate above to compare drops.';
+    rates.onpointermove = rates.onpointerdown = rates.onpointerleave = rates.onkeydown = null;
+    rates.replaceChildren();
+    get('rate-at').textContent = 'PDC';
+    for (const {key} of series) get('rate-' + key).textContent = get('gain-' + key).textContent = '—';
+    return;
+  }
+  context.textContent = pace + ' kills/sec · ' + (elite.checked ? 'Elite' : 'Normal') + ' enemies · ' +
+    current + '× current PDC' + (current > end ? ' (outside range)' : '') +
+    (swarm.checked || limit.checked ? ' · Power-ups blocked' : '');
+  const rate = (line, pdc) => 60 / meanWait(line.rate(), pdc, line.duration, pace);
+  const top = axisCeiling(Math.max(...visible.map(line => rate(line, end))));
+  const x = pdc => 65 + 467 * (pdc / end);
+  const y = value => 203 - 162 * value / top;
+  const ticks = [0, .2, .4, .6, .8, 1];
+  rates.innerHTML = '<text x="65" y="24">Drops per minute</text><text x="298" y="249" text-anchor="middle">Powerup Drop Chance (×)</text>' +
+    ticks.map(f => `<line class="grid" x1="65" x2="532" y1="${y(f*top)}" y2="${y(f*top)}"/>
+      <text x="58" y="${y(f*top)+4}" text-anchor="end">${+(f*top).toPrecision(4)}</text>
+      <text x="${x(f*end)}" y="225" text-anchor="middle">${+(f*end).toPrecision(4)}×</text>`).join('') +
+    visible.map(line => {
+      // Sample more densely near zero, where rates rise fastest.
+      const samples = Array.from({length: 141}, (_, i) => end * (i / 140) ** 2);
+      const path = samples.map(pdc => x(pdc).toFixed(2) + ' ' + y(rate(line, pdc)).toFixed(2)).join(' L ');
+      return `<g class="${line.key}"><path class="curve" d="M ${path}"/>
+        ${current <= end ? `<circle class="mark" cx="${x(current)}" cy="${y(rate(line,current))}" r="5"/>` : ''}
+        <circle class="mark" id="rate-dot-${line.key}" r="4"/></g>`;
+    }).join('') + '<line id="rate-guide" y1="41" y2="203" stroke="#eff3ec" stroke-dasharray="3 3" opacity=".7"/>';
+
+  let selected;
+  function inspect(pdc) {
+    selected = Math.max(0, Math.min(end, pdc));
+    const guide = get('rate-guide');
+    guide.setAttribute('x1', x(selected));
+    guide.setAttribute('x2', x(selected));
+    get('rate-at').textContent = selected.toLocaleString('en', {maximumFractionDigits: 4}) + '× PDC';
+    for (const line of visible) {
+      const value = rate(line, selected);
+      const gain = Math.max(0, rate(line, selected + 1) - value);
+      get('rate-' + line.key).textContent = value > 0 && value < .01 ? '<0.01' : rateNumber.format(value);
+      get('gain-' + line.key).textContent = gain > 0 && gain < .0001 ? '<0.0001' : '+' + gainNumber.format(gain);
+      const dot = get('rate-dot-' + line.key);
+      dot.setAttribute('cx', x(selected));
+      dot.setAttribute('cy', y(value));
+    }
+  }
+  const reset = () => inspect(Math.min(current, end));
+  rates.onpointerdown = rates.onpointermove = event => {
+    const point = new DOMPoint(event.clientX, event.clientY).matrixTransform(rates.getScreenCTM().inverse());
+    const pdc = Math.round((point.x - 65) / 467 * end * 10) / 10;
+    inspect(pdc);
+  };
+  rates.onpointerleave = event => { if (event.pointerType !== 'touch') reset(); };
+  rates.onkeydown = event => {
+    if (event.key === 'Escape') return reset();
+    if (!['ArrowLeft', 'ArrowRight'].includes(event.key)) return;
+    event.preventDefault();
+    inspect(selected + (event.key === 'ArrowLeft' ? -1 : 1) * (event.shiftKey ? 10 : 1));
+  };
+  reset();
+}
+
 function draw() {
   const target = parseFloat(get('target').value);
   const multiplier = stat.valueAsNumber;
@@ -294,6 +414,7 @@ function draw() {
   const title = cumulative ? 'Chance of at least one drop by time' : 'Drop chance per kill';
   chart.setAttribute('aria-label', title + ' for chests and power-ups');
   const validMultiplier = Number.isFinite(multiplier) && multiplier >= 0;
+  drawRates(validPace ? pace : NaN, validMultiplier ? multiplier : NaN);
   const blocked = get('blocked');
   blocked.hidden = !swarm.checked && !limit.checked;
   blocked.textContent = swarm.checked ? 'The final swarm blocks power-up drops.'
@@ -364,8 +485,7 @@ function draw() {
   }
 
   const highestPeak = Math.max(0.01, ...plotted.map(line => line.peak));
-  const scale = 10 ** Math.floor(Math.log10(highestPeak));
-  const top = Math.min(100, ([1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10].find(step => step * scale >= highestPeak) ?? 10) * scale);
+  const top = Math.min(100, axisCeiling(highestPeak));
   const tickTime = t => end < 10 ? +t.toPrecision(4) + 's'
     : end >= 36000 ? +(t / 3600).toPrecision(3) + 'h' : timeLabel(t);
   const x = t => 65 + 467 * (t / end);
