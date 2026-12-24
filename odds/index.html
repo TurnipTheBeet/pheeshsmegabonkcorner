@@ -14,7 +14,13 @@
   h1 { margin: 0 0 .65rem; line-height: 1.12; }
   p { margin: .4rem 0 .9rem; line-height: 1.5; color: #cad6ce; }
   label { display: grid; gap: .35rem; }
-  .stat { max-width: 18rem; }
+  .inputs { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); gap: .75rem 1rem; }
+  .inputs label { min-width: 0; }
+  .mode { display: flex; flex-wrap: wrap; gap: 1rem; margin: 0 0 .75rem; padding: 0; border: 0; }
+  .mode label { display: flex; align-items: center; cursor: pointer; }
+  .mode input { accent-color: #95dbb4; }
+  .total { margin: .35rem 0 0; font-variant-numeric: tabular-nums; }
+  .total output { display: block; }
   input { max-width: 100%; }
   input[type="number"] { padding: .5rem; width: 100%; border: 1px solid #405249; background: #202c26; color: inherit; border-radius: .25rem; font: inherit; }
   .series { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr)); gap: 1rem; margin: 1.25rem 0; }
@@ -53,10 +59,15 @@
 </nav>
 <main>
   <h1>Power-Up &amp; Chest Drop Chance Viewer</h1>
-  <label class="stat" for="stat">Powerup Drop Chance stat (×)
-    <input id="stat" type="number" min="0" step="any" value="10.8" aria-describedby="shared-stat">
-  </label>
-  <small id="shared-stat">Both rolls use this in-game stat. Each uses its own drop timer.</small>
+  <div class="inputs">
+    <label for="stat">Powerup Drop Chance stat (×)
+      <input id="stat" type="number" min="0" step="any" value="10.8">
+    </label>
+    <label for="kps">Kills per second
+      <input id="kps" type="number" min="0" max="10000" step="any" value="1" aria-describedby="pace">
+    </label>
+  </div>
+  <small id="pace">Cumulative odds assume evenly spaced kills. Use 0.5 for one kill every two seconds. Elite applies to every kill.</small>
   <div class="series">
     <fieldset class="chest">
       <legend>Chest</legend>
@@ -68,6 +79,7 @@
         <input id="chest-time" type="range" min="0" max="600" step="1" value="60">
       </label>
       <p class="readout"><output id="chest-chance" for="stat elite chest-time" aria-live="polite">0.309%</output> per kill · <span id="chest-peak">2.16%</span> at full ramp</p>
+      <p class="total">At least one random chest<output id="chest-total" for="stat elite chest-time kps" aria-live="polite"></output></p>
     </fieldset>
     <fieldset class="powerup">
       <legend>Power-up</legend>
@@ -80,12 +92,19 @@
         <input id="powerup-time" type="range" min="0" max="600" step="1" value="60">
       </label>
       <p class="readout"><output id="powerup-chance" for="stat swarm limit powerup-time" aria-live="polite">10.8%</output> per kill · <span id="powerup-peak">21.6%</span> at full ramp</p>
+      <p class="total">At least one power-up<output id="powerup-total" for="stat swarm limit powerup-time kps" aria-live="polite"></output></p>
       <small id="blocked" role="status" hidden></small>
     </fieldset>
   </div>
-  <svg id="chart" viewBox="0 0 560 258" role="img" aria-label="Chest and power-up drop chance per kill on a shared percentage axis"></svg>
+  <fieldset class="mode" aria-label="Graph mode">
+    <label><input type="radio" name="mode" id="cumulative" checked> Cumulative chance</label>
+    <label><input type="radio" name="mode" id="single"> Chance per kill</label>
+  </fieldset>
+  <svg id="chart" viewBox="0 0 560 258" role="img"></svg>
   <details>
     <summary>How the two rolls work</summary>
+    <p><strong>Cumulative chance</strong> starts when each timer resets. At 2 kills per second, the first roll is at 0.5 seconds and the second at 1 second. We multiply the chances of missing each roll, then subtract that result from 100% to get the chance of at least one drop by the selected time.</p>
+    <p>Both curves assume the selected conditions stay constant. Guaranteed chests are excluded. A value above 99.999% can still miss unless an individual roll reaches 100%.</p>
     <p>Each roll multiplies its base chance by your stat and a timer that rises linearly from 0× to 2×. Each timer resets on its own successful random drop. Collecting the drop has no effect on the timer.</p>
     <p><strong>Chests</strong> start at 0% after a random chest drop. After 420 seconds at a 1× stat, the chance reaches 0.1% per normal kill or 0.2% per elite kill. The first non-challenge elite in stage one and bosses outside the final boss stage give guaranteed chests without resetting the timer. The chart assumes the challenge allows items.</p>
     <p><strong>Power-ups</strong> reach 2% per kill after 120 seconds at a 1× stat, including on elites. During the final swarm, no enemy can drop a power-up. Power-up drops also stop when 50 or more are on the map.</p>
@@ -99,6 +118,7 @@ function dropOdds(basePercent, multiplier, seconds, rampSeconds) {
 
 const get = id => document.getElementById(id);
 const stat = get('stat');
+const kps = get('kps');
 const swarm = get('swarm');
 const limit = get('limit');
 const elite = get('elite');
@@ -112,16 +132,44 @@ const percent = value => value > 0 && value < 0.001
   : value.toLocaleString('en', { maximumFractionDigits: 3 }) + '%';
 const tickPercent = value => value.toLocaleString('en', { maximumFractionDigits: 4 }) + '%';
 
+// Only the sequence with no drops yet contributes to the chance of missing every roll.
+const killsBy = (t, pace) => Math.floor(t * pace + Number.EPSILON * t * pace);
+function cumulativeCurve(amount, multiplier, duration, pace) {
+  const points = [[0, 0]];
+  let logMiss = 0, kills = 0;
+  const step = pace > 0 && pace < 1;
+  for (let t = 1; t <= 600; t++) {
+    const count = killsBy(t, pace);
+    const previous = points[points.length - 1][1];
+    while (kills < count && logMiss > -40 && amount && multiplier) {
+      const p = dropOdds(amount, multiplier, ++kills / pace, duration) / 100;
+      logMiss += Math.log1p(-p);
+    }
+    const chance = logMiss ? -100 * Math.expm1(logMiss) : 0;
+    if (step && chance !== previous) points.push([Math.min(t, count / pace), previous], [Math.min(t, count / pace), chance]);
+    points.push([t, chance]);
+  }
+  return points;
+}
+
 function draw() {
   const multiplier = stat.valueAsNumber;
+  const pace = kps.valueAsNumber;
+  const validPace = Number.isFinite(pace) && pace >= 0 && pace <= 10000;
+  const cumulative = get('cumulative').checked;
+  const title = cumulative ? 'Chance of at least one drop by time' : 'Drop chance per kill';
+  chart.setAttribute('aria-label', title + ' for chests and power-ups');
   const validMultiplier = Number.isFinite(multiplier) && multiplier >= 0;
   const blocked = get('blocked');
   blocked.hidden = !swarm.checked && !limit.checked;
   blocked.textContent = swarm.checked ? 'The final swarm blocks power-up drops.'
     : limit.checked ? 'Power-ups can drop again below 50 on the map.' : '';
   const plotted = [];
-  for (const { key, duration, rate } of series) {
+  for (const line of series) {
+    const { key, duration, rate } = line;
     const seconds = get(key + '-time').valueAsNumber;
+    const total = get(key + '-total');
+    total.value = validPace ? '—' : 'Enter 0 to 10,000 kills per second';
     get(key + '-clock').textContent = Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
     const amount = rate();
     if (!validMultiplier || !Number.isFinite(amount) || amount < 0 || amount > 100) {
@@ -134,7 +182,20 @@ function draw() {
     get(key + '-chance').value = percent(current);
     get(key + '-peak').textContent = percent(peak);
     const plateau = peak === 100 ? Math.min(duration, duration * (100 / (2 * amount) / multiplier)) : duration;
-    plotted.push({ key, seconds, current, peak, plateau });
+    const points = [[0, 0], [plateau, peak], [600, peak]];
+    if (!cumulative) plotted.push({ key, seconds, current, peak, points });
+    if (!validPace) continue;
+    const signature = [amount, multiplier, pace].join('/');
+    if (line.signature !== signature) {
+      line.points = cumulativeCurve(amount, multiplier, duration, pace);
+      line.signature = signature;
+    }
+    const count = killsBy(seconds, pace);
+    const chance = line.points.findLast(([t]) => t <= seconds)[1];
+    const guaranteed = count > 0 && dropOdds(amount, multiplier, count / pace, duration) >= 100;
+    const label = !guaranteed && chance > 99.999 ? '>99.999%' : percent(chance);
+    total.value = label + ' · ' + count.toLocaleString('en') + (count === 1 ? ' kill' : ' kills');
+    if (cumulative) plotted.push({ key, seconds, current: chance, peak: line.points.at(-1)[1], points: line.points });
   }
 
   const highestPeak = Math.max(0.01, ...plotted.map(line => line.peak));
@@ -147,9 +208,9 @@ function draw() {
     `<line class="grid" x1="65" x2="532" y1="${y(p)}" y2="${y(p)}"/><text x="58" y="${y(p)+4}" text-anchor="end">${tickPercent(p)}</text>`
   ).join('') + [0, 120, 240, 420, 600].map(t =>
     `<text x="${x(t)}" y="225" text-anchor="middle">${t/60}m</text>`
-  ).join('') + '<text x="65" y="24">Drop chance per kill</text><text x="298" y="249" text-anchor="middle">Time since the last random drop of each kind</text>' +
-  plotted.map(({ key, seconds, current, peak, plateau }) =>
-    `<g class="${key}"><path class="curve" d="M ${x(0)} ${y(0)} L ${x(plateau)} ${y(peak)} L ${x(600)} ${y(peak)}"/>
+  ).join('') + `<text x="65" y="24">${title}</text><text x="298" y="249" text-anchor="middle">Time since each timer reset</text>` +
+  plotted.map(({ key, seconds, current, points }) =>
+    `<g class="${key}"><path class="curve" d="M ${points.map(([t,p]) => x(t).toFixed(3) + ' ' + y(p).toFixed(3)).join(' L ')}"/>
     <circle class="mark" cx="${x(seconds)}" cy="${y(current)}" r="5"/></g>`
   ).join('');
 }
