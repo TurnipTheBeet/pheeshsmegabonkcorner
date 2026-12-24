@@ -14,15 +14,15 @@
   h1 { margin: 0 0 .65rem; line-height: 1.12; }
   p { margin: .4rem 0 .9rem; line-height: 1.5; color: #cad6ce; }
   label { display: grid; gap: .35rem; }
-  .inputs { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); gap: .75rem 1rem; }
+  .inputs { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); gap: .75rem 1rem; }
   .inputs label { min-width: 0; }
   .mode { display: flex; flex-wrap: wrap; gap: 1rem; margin: 0 0 .75rem; padding: 0; border: 0; }
   .mode label { display: flex; align-items: center; cursor: pointer; }
   .mode input { accent-color: #95dbb4; }
-  .total { margin: .35rem 0 0; font-variant-numeric: tabular-nums; }
-  .total output { display: block; }
+  .total { margin: .8rem 0 0; padding-top: .65rem; border-top: 1px solid #405249; font-variant-numeric: tabular-nums; }
+  .total output { display: block; overflow-wrap: anywhere; }
   input { max-width: 100%; }
-  input[type="number"] { padding: .5rem; width: 100%; border: 1px solid #405249; background: #202c26; color: inherit; border-radius: .25rem; font: inherit; }
+  input[type="number"], select { padding: .5rem; width: 100%; border: 1px solid #405249; background: #202c26; color: inherit; border-radius: .25rem; font: inherit; }
   .series { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr)); gap: 1rem; margin: 1.25rem 0; }
   fieldset { margin: 0; min-width: 0; padding: .75rem 1rem 1rem; border: 1px solid #405249; border-radius: .45rem; }
   legend { padding: 0 .35rem; font-weight: 650; color: var(--series-color); }
@@ -74,8 +74,15 @@
     <label for="kps">Kills per second
       <input id="kps" type="number" min="0" max="10000" step="any" value="1" aria-describedby="pace">
     </label>
+    <label for="target">Target drop chance
+      <select id="target">
+        <option>50%</option><option>90%</option><option>95%</option>
+        <option selected>99%</option><option>99.9%</option><option>99.99%</option>
+        <option>99.999%</option><option value="100">100% (guaranteed)</option>
+      </select>
+    </label>
   </div>
-  <small id="pace">Cumulative odds assume evenly spaced kills. Use 0.5 for one kill every two seconds. Elite applies to every kill.</small>
+  <small id="pace">Time and kills start from each timer reset. Kills are evenly spaced and Elite applies to every kill. The sliders only adjust the per-kill readouts.</small>
   <div class="series">
     <fieldset class="chest">
       <legend>Chest</legend>
@@ -87,7 +94,7 @@
         <input id="chest-time" type="range" min="0" max="420" step="1" value="60">
       </label>
       <p class="readout"><output id="chest-chance" for="stat elite chest-time" aria-live="polite">0.309%</output> per kill · <span id="chest-peak">2.16%</span> at full ramp</p>
-      <p class="total">At least one random chest<output id="chest-total" for="stat elite chest-time kps" aria-live="polite"></output></p>
+      <p class="total">For a <span id="chest-target"></span> chest chance<output id="chest-total" for="stat elite target kps" aria-live="polite"></output></p>
     </fieldset>
     <fieldset class="powerup">
       <legend>Power-up</legend>
@@ -100,7 +107,7 @@
         <input id="powerup-time" type="range" min="0" max="120" step="1" value="60">
       </label>
       <p class="readout"><output id="powerup-chance" for="stat swarm limit powerup-time" aria-live="polite">10.8%</output> per kill · <span id="powerup-peak">21.6%</span> at full ramp</p>
-      <p class="total">At least one power-up<output id="powerup-total" for="stat swarm limit powerup-time kps" aria-live="polite"></output></p>
+      <p class="total">For a <span id="powerup-target"></span> power-up chance<output id="powerup-total" for="stat swarm limit target kps" aria-live="polite"></output></p>
       <small id="blocked" role="status" hidden></small>
     </fieldset>
   </div>
@@ -119,6 +126,7 @@
   </div>
   <details>
     <summary>How the two rolls work</summary>
+    <p>The target gives the first kill that reaches your chosen chance of getting a drop. At 99%, about 1 in 100 attempts can still go longer. Only a 100% individual roll guarantees a drop. The calculation continues past the graph’s 10 minutes if needed.</p>
     <p><strong>Cumulative chance</strong> starts when each timer resets. At 2 kills per second, the first roll is at 0.5 seconds and the second at 1 second. We multiply the chances of missing each roll, then subtract that result from 100% to get the chance of at least one drop by the selected time.</p>
     <p>Both curves assume the selected conditions stay constant. Guaranteed chests are excluded. A value above 99.999% can still miss unless an individual roll reaches 100%.</p>
     <p>Each roll multiplies its base chance by your stat and a timer that rises linearly from 0× to 2×. Each timer resets on its own successful random drop. Collecting the drop has no effect on the timer.</p>
@@ -158,6 +166,40 @@ const tickPercent = value => value.toLocaleString('en', { maximumFractionDigits:
 
 // Only the sequence with no drops yet contributes to the chance of missing every roll.
 const killsBy = (t, pace) => Math.floor(t * pace + Number.EPSILON * t * pace);
+function killsToTarget(amount, multiplier, duration, pace, target) {
+  const unreachable = { count: Infinity, chance: 0 };
+  if (!amount || !multiplier || !pace) return unreachable;
+  const peak = dropOdds(amount, multiplier, duration, duration) / 100;
+  const roll = n => dropOdds(amount, multiplier, n / pace, duration) / 100;
+  const rampEnd = Math.max(1, Math.ceil(duration * pace));
+  if (target === 100) {
+    if (peak < 1) return unreachable;
+    let low = 1, high = rampEnd;
+    while (low < high) {
+      const mid = Math.floor((low + high) / 2);
+      if (roll(mid) === 1) high = mid;
+      else low = mid + 1;
+    }
+    return { count: low, chance: 100 };
+  }
+  const threshold = Math.log((100 - target) / 100);
+  let logMiss = 0;
+  for (let n = 1; n < rampEnd; n++) {
+    logMiss += Math.log1p(-roll(n));
+    if (logMiss <= threshold) return { count: n, chance: -100 * Math.expm1(logMiss) };
+  }
+  // Every remaining kill has the same odds once the timer is full.
+  const remaining = Math.max(1, Math.ceil((threshold - logMiss) / Math.log1p(-peak)));
+  return { count: rampEnd - 1 + remaining, chance: -100 * Math.expm1(logMiss + remaining * Math.log1p(-peak)) };
+}
+
+function waitTime(seconds) {
+  const ms = Math.round(seconds * 1000);
+  if (!ms) return '<0.001s';
+  const s = (ms % 60000) / 1000;
+  return ms < 60000 ? s + 's' : Math.floor(ms / 60000).toLocaleString('en') + 'm ' + s + 's';
+}
+
 function cumulativeCurve(amount, multiplier, duration, pace) {
   const points = [[0, 0]];
   let logMiss = 0, kills = 0;
@@ -177,6 +219,7 @@ function cumulativeCurve(amount, multiplier, duration, pace) {
 }
 
 function draw() {
+  const target = parseFloat(get('target').value);
   const multiplier = stat.valueAsNumber;
   const pace = kps.valueAsNumber;
   const validPace = Number.isFinite(pace) && pace >= 0 && pace <= 10000;
@@ -193,6 +236,7 @@ function draw() {
     const { key, duration, rate } = line;
     const seconds = get(key + '-time').valueAsNumber;
     const total = get(key + '-total');
+    get(key + '-target').textContent = target + '%';
     total.value = validPace ? '—' : 'Enter 0 to 10,000 kills per second';
     get(key + '-clock').textContent = clock(seconds);
     const amount = rate();
@@ -214,11 +258,21 @@ function draw() {
       line.points = cumulativeCurve(amount, multiplier, duration, pace);
       line.signature = signature;
     }
-    const count = killsBy(seconds, pace);
-    const chance = line.points.findLast(([t]) => t <= seconds)[1];
-    const label = cumulativeLabel(line, count, chance);
-    total.value = label + ' · ' + count.toLocaleString('en') + (count === 1 ? ' kill' : ' kills');
-    if (cumulative) plotted.push({ key, seconds, current: chance, peak: line.points.at(-1)[1], points: line.points });
+    if (line.targetKey !== signature + '/' + target) {
+      line.result = killsToTarget(amount, multiplier, duration, pace, target);
+      line.targetKey = signature + '/' + target;
+    }
+    const { count, chance } = line.result;
+    const time = count / pace;
+    total.value = !amount ? 'Drops blocked' : !pace ? 'No kills at this rate' :
+      !multiplier ? 'No chance at 0×' : target === 100 && peak < 100 ? 'No guaranteed drop' :
+      !Number.isSafeInteger(count) || !Number.isFinite(time * 1000) ? 'Outside calculation range' :
+      waitTime(time) + ' · ' + count.toLocaleString('en') + (count === 1 ? ' kill' : ' kills');
+    if (cumulative) {
+      const curve = line.points.slice();
+      if (time <= 600 && !Number.isInteger(time) && pace >= 1) curve.splice(Math.ceil(time), 0, [time, chance]);
+      plotted.push({ key, seconds: time, current: chance, peak: line.points.at(-1)[1], points: curve });
+    }
   }
 
   function cumulativeLabel(line, count, chance) {
@@ -239,7 +293,7 @@ function draw() {
   ).join('') + `<text x="65" y="24">${title}</text><text x="298" y="249" text-anchor="middle">Time since each timer reset</text>` +
   plotted.map(({ key, seconds, current, points }) =>
     `<g class="${key}"><path class="curve" d="M ${points.map(([t,p]) => x(t).toFixed(3) + ' ' + y(p).toFixed(3)).join(' L ')}"/>
-    <circle class="mark" cx="${x(seconds)}" cy="${y(current)}" r="5"/></g>`
+    ${seconds <= 600 ? `<circle class="mark" cx="${x(seconds)}" cy="${y(current)}" r="5"/>` : ''}</g>`
   ).join('') + `<g id="guide" visibility="hidden">
     <path id="crosshair"/><circle id="cursor-dot" r="2.5" fill="#eff3ec"/>
     <circle id="chest-dot" class="chest mark" r="4"/>
@@ -271,7 +325,7 @@ function draw() {
   };
 }
 
-for (const input of document.querySelectorAll('main input')) input.addEventListener('input', draw);
+for (const input of document.querySelectorAll('main input, main select')) input.addEventListener('input', draw);
 draw();
 </script>
 </body>
