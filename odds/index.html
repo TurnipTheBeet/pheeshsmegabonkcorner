@@ -3,101 +3,148 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="description" content="Calculate chest drop odds per Elite Red Ghost kill in Megabonk.">
-<title>Red Ghost Chest Odds</title>
+<meta name="description" content="Compare Megabonk chest and power-up drop chances on the same chart.">
+<title>Power-Up &amp; Chest Drop Chance Viewer</title>
 <link rel="stylesheet" href="../viewers-nav.css">
 <style>
   :root { color-scheme: dark; font-family: system-ui, sans-serif; background: #151b18; color: #eff3ec; }
   * { box-sizing: border-box; }
   body { margin: 0; }
-  main { max-width: 48rem; margin: auto; padding: clamp(1.25rem, 6vw, 3.5rem); }
-  h1 { margin: 0 0 .6rem; line-height: 1.1; }
-  p, li { line-height: 1.55; color: #cad6ce; }
-  .controls { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); gap: 1rem; margin: 1.5rem 0; }
-  label { display: grid; gap: .45rem; }
-  input { width: 100%; accent-color: #ffd69f; }
-  input[type="number"] { padding: .55rem; border: 1px solid #405249; background: #202c26; color: inherit; border-radius: .3rem; font: inherit; }
-  output { color: #ffd69f; font-size: 1.5rem; font-weight: 650; }
-  svg { width: 100%; height: auto; display: block; background: #202c26; border-radius: .6rem; }
-  svg text { fill: #cad6ce; font-size: 13px; }
+  main { max-width: 57rem; margin: auto; padding: clamp(1rem, 4vw, 3rem); }
+  h1 { margin: 0 0 .65rem; line-height: 1.12; }
+  p { margin: .4rem 0 .9rem; line-height: 1.5; color: #cad6ce; }
+  label { display: grid; gap: .35rem; }
+  .stat { max-width: 18rem; }
+  input { max-width: 100%; }
+  input[type="number"] { padding: .5rem; width: 100%; border: 1px solid #405249; background: #202c26; color: inherit; border-radius: .25rem; font: inherit; }
+  .series { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr)); gap: 1rem; margin: 1.25rem 0; }
+  fieldset { margin: 0; min-width: 0; padding: .75rem 1rem 1rem; border: 1px solid #405249; border-radius: .45rem; }
+  legend { padding: 0 .35rem; font-weight: 650; color: var(--series-color); }
+  .chest { --series-color: #ffd69f; }
+  .powerup { --series-color: #9dd9ff; }
+  fieldset input { accent-color: var(--series-color); }
+  .options { margin-bottom: .85rem; }
+  .check { display: flex; align-items: baseline; gap: .4rem; }
+  .timer { display: block; line-height: 1.45; }
+  input[type="range"] { display: block; width: 100%; margin: .35rem 0; }
+  .readout { margin: .6rem 0 0; }
+  output { color: var(--series-color); font-size: 1.3rem; font-weight: 650; }
+  small { display: block; margin-top: .35rem; color: #cad6ce; }
+  svg { width: 100%; height: auto; display: block; background: #202c26; border-radius: .5rem; }
+  svg text { fill: #cad6ce; font-size: 14px; }
   .grid { stroke: #405249; }
-  .curve { stroke: #ffd69f; stroke-width: 3; fill: none; }
-  .mark { fill: #ffd69f; }
-  details { margin-top: 1.5rem; }
+  .curve { stroke: var(--series-color); stroke-width: 3; fill: none; }
+  .mark { fill: var(--series-color); stroke: #202c26; stroke-width: 1.5; }
+  .powerup .curve { stroke-dasharray: 7 4; }
+  details { margin-top: 1.25rem; }
   summary { cursor: pointer; }
 </style>
 </head>
 <body>
 <nav class="viewers-nav" aria-label="Viewers">
   <a href="../">Megabonk Viewers</a>
-  <a href="../odds/" aria-current="page">Red Ghost Chest Odds</a>
+  <a href="../odds/" aria-current="page">Power-Up &amp; Chest Drop Chance Viewer</a>
   <a href="../proc-map/">Proc Chain Viewer</a>
   <a href="../research/">Megabonk Research</a>
 </nav>
 <main>
-  <h1>Elite Red Ghost Chest Odds</h1>
-  <p>Chance that the next eligible Elite Red Ghost kill drops a chest.</p>
-  <div class="controls">
-    <label for="stat">Powerup Drop Chance stat (×)
-      <input id="stat" type="number" min="0" step="any" value="10.8" aria-describedby="stat-description">
-    </label>
-    <label for="elapsed">Time since the last rolled chest drop · <span id="time">1:00</span>
-      <input id="elapsed" type="range" min="0" max="600" step="1" value="60">
-    </label>
+  <h1>Power-Up &amp; Chest Drop Chance Viewer</h1>
+  <label class="stat" for="stat">Powerup Drop Chance stat (×)
+    <input id="stat" type="number" min="0" step="any" value="10.8" aria-describedby="shared-stat">
+  </label>
+  <small id="shared-stat">Both rolls use this in-game stat. Each uses its own drop timer.</small>
+  <div class="series">
+    <fieldset class="chest">
+      <legend>Chest</legend>
+      <div class="options">
+        <label class="check" for="elite"><input id="elite" type="checkbox" checked> Elite enemy (×2)</label>
+      </div>
+      <label class="timer" for="chest-time">Since last rolled chest drop · <span id="chest-clock">1:00</span>
+        <input id="chest-time" type="range" min="0" max="600" step="1" value="60">
+      </label>
+      <p class="readout"><output id="chest-chance" for="stat elite chest-time" aria-live="polite">0.309%</output> per kill · <span id="chest-peak">2.16%</span> at full ramp</p>
+    </fieldset>
+    <fieldset class="powerup">
+      <legend>Power-up</legend>
+      <div class="options">
+        <label for="base">Enemy’s base power-up chance (%)
+          <input id="base" type="number" min="0" max="100" step="any" value="2" aria-describedby="base-description">
+        </label>
+        <small id="base-description">2% is an example. Enter the base chance for the eligible enemy you want to compare.</small>
+      </div>
+      <label class="timer" for="powerup-time">Since last power-up drop · <span id="powerup-clock">1:00</span>
+        <input id="powerup-time" type="range" min="0" max="600" step="1" value="60">
+      </label>
+      <p class="readout"><output id="powerup-chance" for="stat base powerup-time" aria-live="polite">10.8%</output> per kill · <span id="powerup-peak">21.6%</span> at full ramp</p>
+    </fieldset>
   </div>
-  <p id="stat-description">Powerup Drop Chance is the in-game stat name. The chest roll uses that stat.</p>
-  <p><output for="stat elapsed" id="chance" aria-live="polite">0.309%</output> per kill · <span id="cap">2.16%</span> at full ramp</p>
-  <svg id="chart" viewBox="0 0 480 230" role="img" aria-label="Chest drop chance versus time since the last rolled chest drop"></svg>
+  <svg id="chart" viewBox="0 0 560 258" role="img" aria-label="Chest and power-up drop chance per kill on a shared percentage axis"></svg>
   <details>
-    <summary>How chest drops are calculated</summary>
-    <p>The base chance is 0.05%. Elite kills double it. The game multiplies that by your Powerup Drop Chance stat and by a time factor that grows from 0 to 2 over seven minutes, then levels off.</p>
-    <p>The first non-challenge elite chest in stage one and qualifying boss chests use separate guaranteed rules. The chart covers the regular chest roll. Modes that suppress chest spawns can still prevent the chest from appearing.</p>
-    <p>Source: the installed game’s chest-drop code, inspected statically. Live drop rates were not measured.</p>
+    <summary>How the two rolls work</summary>
+    <p><strong>Chest:</strong> 0.05% base chance, doubled for elites, times the shared stat and a timer factor that grows from 0 to 2 over seven minutes. The first non-challenge elite chest in stage one and qualifying boss chests use separate guaranteed rules.</p>
+    <p><strong>Power-up:</strong> The eligible enemy’s base chance times the shared stat and a timer factor that grows from 0 to 1 over two minutes. The on-map power-up limit and the final swarm can prevent power-up drops.</p>
+    <p>Each curve assumes the game permits that drop. Use the chest curve for Red Ghosts. The power-up curve is a comparison for eligible enemies.</p>
   </details>
 </main>
 <script>
-function chestOdds(multiplier, seconds) {
-  return Math.min(100, 0.2 * Math.max(0, multiplier) * Math.min(1, Math.max(0, seconds) / 420));
+function dropOdds(fullRampBase, multiplier, seconds, rampSeconds) {
+  const progress = Math.min(1, Math.max(0, seconds) / rampSeconds);
+  return Math.min(100, (fullRampBase * progress) * multiplier);
 }
 
-const stat = document.querySelector('#stat');
-const elapsed = document.querySelector('#elapsed');
-const time = document.querySelector('#time');
-const chance = document.querySelector('#chance');
-const cap = document.querySelector('#cap');
-const chart = document.querySelector('#chart');
-const percent = value => value.toLocaleString('en', { maximumFractionDigits: 3 }) + '%';
+const get = id => document.getElementById(id);
+const stat = get('stat');
+const base = get('base');
+const elite = get('elite');
+const chart = get('chart');
+const series = [
+  { key: 'chest', duration: 420, rate: () => elite.checked ? 0.2 : 0.1 },
+  { key: 'powerup', duration: 120, rate: () => base.valueAsNumber }
+];
+const percent = value => value > 0 && value < 0.001
+  ? '<0.001%'
+  : value.toLocaleString('en', { maximumFractionDigits: 3 }) + '%';
+const tickPercent = value => value.toLocaleString('en', { maximumFractionDigits: 2 }) + '%';
 
 function draw() {
-  const seconds = elapsed.valueAsNumber;
   const multiplier = stat.valueAsNumber;
-  time.textContent = Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
-  if (!Number.isFinite(multiplier) || multiplier < 0) {
-    chance.value = 'Enter a valid multiplier';
-    cap.textContent = '—';
-    chart.innerHTML = '';
-    return;
+  const validMultiplier = Number.isFinite(multiplier) && multiplier >= 0;
+  const plotted = [];
+  for (const { key, duration, rate } of series) {
+    const seconds = get(key + '-time').valueAsNumber;
+    get(key + '-clock').textContent = Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
+    const amount = rate();
+    if (!validMultiplier || !Number.isFinite(amount) || amount < 0 || amount > 100) {
+      get(key + '-chance').value = '—';
+      get(key + '-peak').textContent = '—';
+      continue;
+    }
+    const current = dropOdds(amount, multiplier, seconds, duration);
+    const peak = dropOdds(amount, multiplier, duration, duration);
+    get(key + '-chance').value = percent(current);
+    get(key + '-peak').textContent = percent(peak);
+    const plateau = peak === 100 ? Math.min(duration, duration * (100 / amount / multiplier)) : duration;
+    plotted.push({ key, seconds, current, peak, plateau });
   }
-  const peak = chestOdds(multiplier, 420);
-  const current = chestOdds(multiplier, seconds);
-  cap.textContent = percent(peak);
-  chance.value = percent(current);
-  const top = Math.max(0.1, peak);
-  const x = t => 58 + 399 * t / 600;
-  const y = p => 182 - 151 * p / top;
-  const plateau = peak === 100 ? Math.min(420, 420 * (500 / multiplier)) : 420;
-  chart.innerHTML = [0, top / 2, top].map(p =>
-    `<line class="grid" x1="58" x2="457" y1="${y(p)}" y2="${y(p)}"/><text x="51" y="${y(p)+4}" text-anchor="end">${percent(p)}</text>`
+
+  const highestPeak = Math.max(0.01, ...plotted.map(line => line.peak));
+  const scale = 10 ** Math.floor(Math.log10(highestPeak));
+  const top = Math.min(100, ([1, 2, 5, 10].find(step => step * scale >= highestPeak) ?? 10) * scale);
+  const x = t => 65 + 467 * t / 600;
+  const y = p => 203 - 162 * p / top;
+
+  chart.innerHTML = [0, top * .25, top * .5, top * .75, top].map(p =>
+    `<line class="grid" x1="65" x2="532" y1="${y(p)}" y2="${y(p)}"/><text x="58" y="${y(p)+4}" text-anchor="end">${tickPercent(p)}</text>`
   ).join('') + [0, 120, 240, 420, 600].map(t =>
-    `<text x="${x(t)}" y="202" text-anchor="middle">${t/60}m</text>`
-  ).join('') +
-    `<text x="258" y="221" text-anchor="middle">Time since the last rolled chest drop</text>
-    <path class="curve" d="M ${x(0)} ${y(0)} L ${x(plateau)} ${y(peak)} L ${x(600)} ${y(peak)}"/>
-    <circle class="mark" cx="${x(seconds)}" cy="${y(current)}" r="4.5"/>`;
+    `<text x="${x(t)}" y="225" text-anchor="middle">${t/60}m</text>`
+  ).join('') + '<text x="65" y="24">Drop chance per kill</text><text x="298" y="249" text-anchor="middle">Time since that drop type last spawned</text>' +
+  plotted.map(({ key, seconds, current, peak, plateau }) =>
+    `<g class="${key}"><path class="curve" d="M ${x(0)} ${y(0)} L ${x(plateau)} ${y(peak)} L ${x(600)} ${y(peak)}"/>
+    <circle class="mark" cx="${x(seconds)}" cy="${y(current)}" r="5"/></g>`
+  ).join('');
 }
 
-stat.addEventListener('input', draw);
-elapsed.addEventListener('input', draw);
+for (const input of document.querySelectorAll('main input')) input.addEventListener('input', draw);
 draw();
 </script>
 </body>
