@@ -126,9 +126,12 @@
   </div>
   <details>
     <summary>How the two rolls work</summary>
-    <p>The target gives the first kill that reaches your chosen chance of getting a drop. At 99%, about 1 in 100 attempts can still go longer. Only a 100% individual roll guarantees a drop. The cumulative graph fits the later reachable target. If neither can be reached, it shows the first seven minutes.</p>
-    <p><strong>Cumulative chance</strong> starts when each timer resets. At 2 kills per second, the first roll is at 0.5 seconds and the second at 1 second. We multiply the chances of missing each roll, then subtract that result from 100% to get the chance of at least one drop by the selected time.</p>
-    <p>Both curves assume the selected conditions stay constant. Guaranteed chests are excluded. A value above 99.999% can still miss unless an individual roll reaches 100%.</p>
+    <h3>Reading the curve both ways</h3>
+    <p>These examples use the defaults of 1× Powerup Drop Chance and 200 normal kills per second, starting when the chest timer resets.</p>
+    <p><strong>CDF (cumulative distribution function)</strong> answers “What’s the chance I’ve had a chest by now?” At 1 minute, you’ve made 12,000 kills. The chance of at least one random chest is <strong>57.567%</strong>. The viewer multiplies the chances of missing every roll, then subtracts that result from 100%.</p>
+    <p><strong>Inverse CDF (quantile function)</strong> answers “How long until I reach my target chance?” Choose 99% and the viewer finds the first kill where the curve reaches or exceeds 99%. That’s <strong>27,813 kills in 2m 19.065s</strong>. About 1 in 100 attempts will take longer.</p>
+    <p>Only a 100% individual roll guarantees a drop. Both curves assume constant settings and exclude guaranteed chests. The graph fits the later reachable target. If neither is reachable, it shows the first seven minutes.</p>
+    <h3>Chance per kill</h3>
     <p>Each roll multiplies its base chance by your stat and a timer that rises linearly from 0× to 2×. Each timer resets on its own successful random drop. Collecting the drop has no effect on the timer.</p>
     <p><strong>Chests</strong> start at 0% after a random chest drop. After 420 seconds at a 1× stat, the chance reaches 0.1% per normal kill or 0.2% per elite kill. The first non-challenge elite in stage one and bosses outside the final boss stage give guaranteed chests without resetting the timer. The chart assumes the challenge allows items.</p>
     <p><strong>Power-ups</strong> reach 2% per kill after 120 seconds at a 1× stat, including on elites. During the final swarm, no enemy can drop a power-up. Power-up drops also stop when 50 or more are on the map.</p>
