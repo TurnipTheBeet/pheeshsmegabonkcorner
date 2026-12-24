@@ -69,10 +69,10 @@
   <h1>Power-Up &amp; Chest Drop Chance Viewer</h1>
   <div class="inputs">
     <label for="stat">Powerup Drop Chance stat (×)
-      <input id="stat" type="number" min="0" step="any" value="10.8">
+      <input id="stat" type="number" min="0" step="any" value="1">
     </label>
     <label for="kps">Kills per second
-      <input id="kps" type="number" min="0" max="10000" step="any" value="1" aria-describedby="pace">
+      <input id="kps" type="number" min="0" max="10000" step="any" value="200" aria-describedby="pace">
     </label>
     <label for="target">Target drop chance
       <select id="target">
@@ -87,13 +87,13 @@
     <fieldset class="chest">
       <legend>Chest</legend>
       <div class="options">
-        <label class="check" for="elite"><input id="elite" type="checkbox" checked> Elite enemy (×2 chest chance)</label>
+        <label class="check" for="elite"><input id="elite" type="checkbox"> Elite enemy (×2 chest chance)</label>
         <small>0.05% base · full rate at 7 minutes</small>
       </div>
-      <label class="timer" for="chest-time">Since last rolled chest drop · <span id="chest-clock">1:00</span>
-        <input id="chest-time" type="range" min="0" max="420" step="1" value="60">
+      <label class="timer" for="chest-time">Since last rolled chest drop · <span id="chest-clock">7:00</span>
+        <input id="chest-time" type="range" min="0" max="420" step="1" value="420">
       </label>
-      <p class="readout"><output id="chest-chance" for="stat elite chest-time" aria-live="polite">0.309%</output> per kill · <span id="chest-peak">2.16%</span> at full ramp</p>
+      <p class="readout"><output id="chest-chance" for="stat elite chest-time" aria-live="polite">0.1%</output> per kill · <span id="chest-peak">0.1%</span> at full ramp</p>
       <p class="total">For a <span id="chest-target"></span> chest chance<output id="chest-total" for="stat elite target kps" aria-live="polite"></output></p>
     </fieldset>
     <fieldset class="powerup">
@@ -103,10 +103,10 @@
         <label class="check"><input id="limit" type="checkbox"> 50 or more power-ups on the map</label>
         <small>1% base · full rate at 2 minutes</small>
       </div>
-      <label class="timer" for="powerup-time">Since last power-up drop · <span id="powerup-clock">1:00</span>
-        <input id="powerup-time" type="range" min="0" max="120" step="1" value="60">
+      <label class="timer" for="powerup-time">Since last power-up drop · <span id="powerup-clock">2:00</span>
+        <input id="powerup-time" type="range" min="0" max="120" step="1" value="120">
       </label>
-      <p class="readout"><output id="powerup-chance" for="stat swarm limit powerup-time" aria-live="polite">10.8%</output> per kill · <span id="powerup-peak">21.6%</span> at full ramp</p>
+      <p class="readout"><output id="powerup-chance" for="stat swarm limit powerup-time" aria-live="polite">2%</output> per kill · <span id="powerup-peak">2%</span> at full ramp</p>
       <p class="total">For a <span id="powerup-target"></span> power-up chance<output id="powerup-total" for="stat swarm limit target kps" aria-live="polite"></output></p>
       <small id="blocked" role="status" hidden></small>
     </fieldset>
@@ -126,7 +126,7 @@
   </div>
   <details>
     <summary>How the two rolls work</summary>
-    <p>The target gives the first kill that reaches your chosen chance of getting a drop. At 99%, about 1 in 100 attempts can still go longer. Only a 100% individual roll guarantees a drop. The calculation continues past the graph’s 10 minutes if needed.</p>
+    <p>The target gives the first kill that reaches your chosen chance of getting a drop. At 99%, about 1 in 100 attempts can still go longer. Only a 100% individual roll guarantees a drop. The cumulative graph fits the later reachable target. If neither can be reached, it shows the first seven minutes.</p>
     <p><strong>Cumulative chance</strong> starts when each timer resets. At 2 kills per second, the first roll is at 0.5 seconds and the second at 1 second. We multiply the chances of missing each roll, then subtract that result from 100% to get the chance of at least one drop by the selected time.</p>
     <p>Both curves assume the selected conditions stay constant. Guaranteed chests are excluded. A value above 99.999% can still miss unless an individual roll reaches 100%.</p>
     <p>Each roll multiplies its base chance by your stat and a timer that rises linearly from 0× to 2×. Each timer resets on its own successful random drop. Collecting the drop has no effect on the timer.</p>
@@ -200,21 +200,57 @@ function waitTime(seconds) {
   return ms < 60000 ? s + 's' : Math.floor(ms / 60000).toLocaleString('en') + 'm ' + s + 's';
 }
 
-function cumulativeCurve(amount, multiplier, duration, pace) {
-  const points = [[0, 0]];
-  let logMiss = 0, kills = 0;
-  const step = pace > 0 && pace < 1;
-  for (let t = 1; t <= 600; t++) {
-    const count = killsBy(t, pace);
-    const previous = points[points.length - 1][1];
-    while (kills < count && logMiss > -40 && amount && multiplier) {
-      const p = dropOdds(amount, multiplier, ++kills / pace, duration) / 100;
-      logMiss += Math.log1p(-p);
+// Cache ramp rolls on demand. After the ramp, all remaining misses have identical odds.
+function cumulativeOdds(amount, multiplier, duration, pace) {
+  const ramp = killsBy(duration, pace);
+  const misses = [0];
+  const logPeakMiss = Math.log1p(-dropOdds(amount, multiplier, duration, duration) / 100);
+  return seconds => {
+    if (!amount || !multiplier || !pace) return 0;
+    const count = killsBy(seconds, pace);
+    const n = Math.min(count, ramp);
+    while (misses.length <= n && misses.at(-1) > -40) {
+      const p = dropOdds(amount, multiplier, misses.length / pace, duration) / 100;
+      misses.push(misses.at(-1) + Math.log1p(-p));
     }
-    const chance = logMiss ? -100 * Math.expm1(logMiss) : 0;
-    if (step && chance !== previous) points.push([Math.min(t, count / pace), previous], [Math.min(t, count / pace), chance]);
-    points.push([t, chance]);
+    if (n >= misses.length) return 100;
+    const logMiss = misses[n] + (count > ramp ? (count - ramp) * logPeakMiss : 0);
+    return logMiss ? -100 * Math.expm1(logMiss) : 0;
+  };
+}
+
+function timeAxis(lines, cumulative) {
+  const last = Math.max(0, ...lines.map(l => l.seconds).filter(Number.isFinite));
+  if (!cumulative || !last) return { end: 420, divisions: 7 };
+  const unit = 10 ** Math.floor(Math.log10(last / 5));
+  const step = [1, 1.2, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10]
+    .map(v => v * unit).find(v => v >= last / 6);
+  const divisions = Math.ceil(last * 1.035 / step);
+  return { end: divisions * step, divisions };
+}
+
+function timeLabel(t) {
+  if (t >= 36000) return +(t / 3600).toPrecision(4) + 'h';
+  if (t < 1 && t > 0) return +(t * 1000).toFixed(3) + 'ms';
+  t = Math.round(t * 1000) / 1000;
+  return clock(Math.floor(t)) + t.toFixed(3).slice(-4).replace(/0+$/, '').replace(/\.$/, '');
+}
+
+function curvePoints(line, end, pace) {
+  const points = [[0, 0]];
+  const kills = killsBy(end, pace);
+  if (kills <= 500) {
+    for (let k = 1; k <= kills; k++) {
+      const t = k / pace;
+      points.push([t, points.at(-1)[1]], [t, line.odds(t)]);
+    }
+  } else {
+    // Include each target exactly, even when the axis spans hours.
+    const times = Array.from({ length: 600 }, (_, i) => end * ((i + 1) / 601) ** 2);
+    if (line.seconds <= end) times.push(line.seconds);
+    for (const t of times.sort((a,b) => a-b)) points.push([t, line.odds(t)]);
   }
+  points.push([end, line.odds(end)]);
   return points;
 }
 
@@ -250,12 +286,12 @@ function draw() {
     get(key + '-chance').value = percent(current);
     get(key + '-peak').textContent = percent(peak);
     const plateau = peak === 100 ? Math.min(duration, duration * (100 / (2 * amount) / multiplier)) : duration;
-    const points = [[0, 0], [plateau, peak], [600, peak]];
+    const points = [[0, 0], [plateau, peak], [420, peak]];
     if (!cumulative) plotted.push({ key, seconds, current, peak, points });
     if (!validPace) continue;
     const signature = [amount, multiplier, pace].join('/');
     if (line.signature !== signature) {
-      line.points = cumulativeCurve(amount, multiplier, duration, pace);
+      line.odds = cumulativeOdds(amount, multiplier, duration, pace);
       line.signature = signature;
     }
     if (line.targetKey !== signature + '/' + target) {
@@ -269,9 +305,15 @@ function draw() {
       !Number.isSafeInteger(count) || !Number.isFinite(time * 1000) ? 'Outside calculation range' :
       waitTime(time) + ' · ' + count.toLocaleString('en') + (count === 1 ? ' kill' : ' kills');
     if (cumulative) {
-      const curve = line.points.slice();
-      if (time <= 600 && !Number.isInteger(time) && pace >= 1) curve.splice(Math.ceil(time), 0, [time, chance]);
-      plotted.push({ key, seconds: time, current: chance, peak: line.points.at(-1)[1], points: curve });
+      plotted.push({ key, seconds: time, current: chance, odds: line.odds });
+    }
+  }
+
+  const { end, divisions } = timeAxis(plotted, cumulative);
+  if (cumulative) {
+    for (const line of plotted) {
+      line.points = curvePoints(line, end, pace);
+      line.peak = line.points.at(-1)[1];
     }
   }
 
@@ -283,17 +325,19 @@ function draw() {
   const highestPeak = Math.max(0.01, ...plotted.map(line => line.peak));
   const scale = 10 ** Math.floor(Math.log10(highestPeak));
   const top = Math.min(100, ([1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10].find(step => step * scale >= highestPeak) ?? 10) * scale);
-  const x = t => 65 + 467 * t / 600;
+  const tickTime = t => end < 10 ? +t.toPrecision(4) + 's'
+    : end >= 36000 ? +(t / 3600).toPrecision(3) + 'h' : timeLabel(t);
+  const x = t => 65 + 467 * (t / end);
   const y = p => 203 - 162 * p / top;
 
   chart.innerHTML = [0, top * .25, top * .5, top * .75, top].map(p =>
     `<line class="grid" x1="65" x2="532" y1="${y(p)}" y2="${y(p)}"/><text x="58" y="${y(p)+4}" text-anchor="end">${tickPercent(p)}</text>`
-  ).join('') + [0, 120, 240, 420, 600].map(t =>
-    `<text x="${x(t)}" y="225" text-anchor="middle">${t/60}m</text>`
+  ).join('') + Array.from({length: divisions + 1}, (_, i) => end * (i / divisions)).map(t =>
+    `<text x="${x(t)}" y="225" text-anchor="middle">${tickTime(t)}</text>`
   ).join('') + `<text x="65" y="24">${title}</text><text x="298" y="249" text-anchor="middle">Time since each timer reset</text>` +
   plotted.map(({ key, seconds, current, points }) =>
     `<g class="${key}"><path class="curve" d="M ${points.map(([t,p]) => x(t).toFixed(3) + ' ' + y(p).toFixed(3)).join(' L ')}"/>
-    ${seconds <= 600 ? `<circle class="mark" cx="${x(seconds)}" cy="${y(current)}" r="5"/>` : ''}</g>`
+    ${seconds <= end ? `<circle class="mark" cx="${x(seconds)}" cy="${y(current)}" r="5"/>` : ''}</g>`
   ).join('') + `<g id="guide" visibility="hidden">
     <path id="crosshair"/><circle id="cursor-dot" r="2.5" fill="#eff3ec"/>
     <circle id="chest-dot" class="chest mark" r="4"/>
@@ -303,15 +347,19 @@ function draw() {
   chart.onpointerdown = chart.onpointermove = event => {
     const point = new DOMPoint(event.clientX, event.clientY).matrixTransform(chart.getScreenCTM().inverse());
     if (!plotted.length || point.x < 64 || point.x > 533 || point.y < 40 || point.y > 204) return hideProbe();
-    const seconds = Math.max(0, Math.min(600, Math.round((point.x - 65) * 600 / 467)));
+    const fraction = Math.max(0, Math.min(1, (point.x - 65) / 467));
+    const precision = end < 1 ? 6 : end < 600 ? 3 : 0;
+    let seconds = Math.min(end, +(fraction * end).toFixed(precision));
+    const marker = plotted.find(l => l.seconds <= end && Math.abs(x(l.seconds) - point.x) < 1);
+    if (marker && fraction > 0 && fraction < 1) seconds = marker.seconds;
     const px = x(seconds), py = point.y >= 202.99 ? 203 : point.y <= 41.01 ? 41 : point.y;
     get('crosshair').setAttribute('d', `M65 ${py}H532 M${px} 41V203`);
     get('cursor-dot').setAttribute('cx', px);
     get('cursor-dot').setAttribute('cy', py);
-    get('probe-time').textContent = clock(seconds);
+    get('probe-time').textContent = timeLabel(seconds);
     get('probe-y').textContent = percent((203 - py) * top / 162);
     for (const line of series) {
-      const value = cumulative ? line.points.findLast(([t]) => t <= seconds)[1]
+      const value = cumulative ? line.odds(seconds)
         : dropOdds(line.rate(), multiplier, seconds, line.duration);
       get('probe-' + line.key).textContent = cumulative
         ? cumulativeLabel(line, killsBy(seconds, pace), value) : percent(value);
